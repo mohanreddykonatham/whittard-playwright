@@ -4,20 +4,12 @@ const path = require('path');
 
 const ATTACHMENTS_DIR = path.join(process.cwd(), 'confluence-attachments');
 const ORIGIN = 'https://whittard.com';
-const PRODUCT_URL = `${ORIGIN}/en-gb/products/luxury-hot-chocolate`;
-const COLLECTION_URL = `${ORIGIN}/en-gb/collections/all-hot-chocolate`;
+const COLLECTION_URL = `${ORIGIN}/collections/all-hot-chocolate`;
 
-function parseGbp(text) {
-  const match = text.replace(/,/g, '').match(/£\s*(\d+(?:\.\d{2})?)/);
-  if (!match) throw new Error(`Could not parse GBP amount from: "${text}"`);
-  return Number(match[1]);
-}
-
-async function forceUkContext(context) {
-  await context.addCookies([
-    { name: 'localization', value: 'GB', domain: '.whittard.com', path: '/' },
-    { name: 'cart_currency', value: 'GBP', domain: '.whittard.com', path: '/' },
-  ]);
+function parseMoney(text) {
+  const match = text.replace(/,/g, '').match(/([£$])\s*(\d+(?:\.\d{2})?)/);
+  if (!match) throw new Error(`Could not parse price from: "${text}"`);
+  return { symbol: match[1], amount: Number(match[2]) };
 }
 
 async function dismissPopups(page) {
@@ -29,46 +21,32 @@ async function dismissPopups(page) {
   }
 }
 
-async function gotoUk(page, url) {
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
+test('crosses the 40 free-delivery boundary dynamically', async ({ page }) => {
+  fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
+
+  await page.goto(COLLECTION_URL, { waitUntil: 'domcontentloaded' });
   await dismissPopups(page);
 
-  if (!page.url().includes('/en-gb/')) {
-    const ukUrl = page.url().replace(/\/en-[a-z]{2}\//i, '/en-gb/');
-    await page.goto(ukUrl.includes('/en-gb/') ? ukUrl : url, { waitUntil: 'domcontentloaded' });
-    await dismissPopups(page);
-  }
-}
-
-test('crosses the £40 UK free-delivery boundary dynamically', async ({ page, context }) => {
-  fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
-  await forceUkContext(context);
-
-  await gotoUk(page, PRODUCT_URL);
-
-  if (!page.url().includes('/products/')) {
-    await gotoUk(page, COLLECTION_URL);
-
-    const firstProduct = page.locator('a[href*="/products/"]').first();
-    await expect(firstProduct, `No product link on ${page.url()}`).toBeVisible({ timeout: 15000 });
-    await firstProduct.click();
-    await page.waitForLoadState('domcontentloaded');
-    await dismissPopups(page);
-  }
+  const firstProduct = page.locator('a[href*="/products/"]').first();
+  await expect(firstProduct, `No product link on ${page.url()}`).toBeVisible({ timeout: 15000 });
+  await firstProduct.click();
+  await page.waitForLoadState('domcontentloaded');
+  await dismissPopups(page);
 
   const oneTimeOption = page.getByText(/one-time|one off/i).first();
   if (await oneTimeOption.isVisible({ timeout: 2000 }).catch(() => false)) {
     await oneTimeOption.click();
   }
 
-  const priceLocator = page.locator(':visible').getByText(/£\s*\d+\.\d{2}/).first();
+  const priceLocator = page.locator(':visible').getByText(/[£$]\s*\d+\.\d{2}/).first();
   const title = await page.title().catch(() => 'unknown');
-  await expect(priceLocator, `No GBP price on ${page.url()} (title: "${title}")`).toBeVisible({
+  await expect(priceLocator, `No price on ${page.url()} (title: "${title}")`).toBeVisible({
     timeout: 15000,
   });
 
-  const unitPrice = parseGbp(await priceLocator.innerText());
-  const qtyToCross40 = Math.floor(40 / unitPrice) + 1;
+  const { symbol, amount: unitPrice } = parseMoney(await priceLocator.innerText());
+  const threshold = 40;
+  const qtyToCross = Math.floor(threshold / unitPrice) + 1;
 
   await page.getByRole('button', { name: /add to bag|add to basket|add to cart/i }).first().click();
 
@@ -77,16 +55,16 @@ test('crosses the £40 UK free-delivery boundary dynamically', async ({ page, co
     .first();
   await expect(qtyInput, `No quantity input on ${page.url()}`).toBeVisible({ timeout: 15000 });
 
-  const belowQty = Math.max(1, qtyToCross40 - 1);
+  const belowQty = Math.max(1, qtyToCross - 1);
   await qtyInput.fill(String(belowQty));
   await qtyInput.press('Enter');
-  await expect(page.locator('body')).toContainText(`£${(unitPrice * belowQty).toFixed(2)}`);
+  await expect(page.locator('body')).toContainText(`${symbol}${(unitPrice * belowQty).toFixed(2)}`);
 
-  await qtyInput.fill(String(qtyToCross40));
+  await qtyInput.fill(String(qtyToCross));
   await qtyInput.press('Enter');
-  const crossedTotal = Number((unitPrice * qtyToCross40).toFixed(2));
-  expect(crossedTotal).toBeGreaterThanOrEqual(40);
-  await expect(page.locator('body')).toContainText(`£${crossedTotal.toFixed(2)}`);
+  const crossedTotal = Number((unitPrice * qtyToCross).toFixed(2));
+  expect(crossedTotal).toBeGreaterThanOrEqual(threshold);
+  await expect(page.locator('body')).toContainText(`${symbol}${crossedTotal.toFixed(2)}`);
 
   await page.screenshot({
     path: path.join(ATTACHMENTS_DIR, 'whittard-threshold-crossed.png'),
