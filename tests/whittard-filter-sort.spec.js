@@ -78,8 +78,11 @@ async function extractCardPrices(page) {
       const matches = (clone.innerText || '').replace(/,/g, '').match(/[£$]\s*\d+(?:\.\d{2})?/g);
       if (!matches || !matches.length) continue;
 
+      const nums = matches.map((m) => Number(m.replace(/[^0-9.]/g, ''))).filter((n) => n > 0);
+      if (!nums.length) continue;
+
       seen.add(href);
-      prices.push(Number(matches[matches.length - 1].replace(/[^0-9.]/g, '')));
+      prices.push(Math.min(...nums));
       if (prices.length >= 8) break;
     }
 
