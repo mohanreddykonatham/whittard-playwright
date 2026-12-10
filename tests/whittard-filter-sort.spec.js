@@ -14,7 +14,9 @@ function extractPrices(texts) {
 test('keeps sort order and rendered prices in sync on hot chocolate collection', async ({ page }) => {
   fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
 
-  await page.goto('/collections/hot-chocolate', { waitUntil: 'domcontentloaded' });
+  await page.goto('https://whittard.com', {
+  waitUntil: 'domcontentloaded',
+});
 
   const acceptCookies = page.getByRole('button', { name: /accept all|accept/i }).first();
   if (await acceptCookies.isVisible({ timeout: 4000 }).catch(() => false)) {
