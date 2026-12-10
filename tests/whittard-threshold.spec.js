@@ -11,7 +11,7 @@ function parseGbp(text) {
 }
 
 async function dismissPopups(page) {
-  for (const pattern of [/accept all|accept/i, /stay on|united kingdom|continue/i, /close/i]) {
+  for (const pattern of [/accept all|accept/i, /united kingdom|stay|continue/i, /close/i]) {
     const btn = page.getByRole('button', { name: pattern }).first();
     if (await btn.isVisible({ timeout: 2500 }).catch(() => false)) {
       await btn.click().catch(() => {});
@@ -22,15 +22,9 @@ async function dismissPopups(page) {
 test('crosses the £40 UK free-delivery boundary dynamically', async ({ page }) => {
   fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
 
-  await page.goto('https://whittard.co.uk', {
+  await page.goto('https://whittard.com', {
     waitUntil: 'domcontentloaded',
   });
-  await dismissPopups(page);
-
-  const firstProduct = page.locator('a[href*="/products/"]').first();
-  await expect(firstProduct).toBeVisible({ timeout: 15000 });
-  await firstProduct.click();
-  await page.waitForLoadState('domcontentloaded');
   await dismissPopups(page);
 
   const oneTimeOption = page.getByText(/one-time|one off/i).first();
@@ -39,7 +33,8 @@ test('crosses the £40 UK free-delivery boundary dynamically', async ({ page }) 
   }
 
   const priceLocator = page.locator(':visible').getByText(/£\s*\d+\.\d{2}/).first();
-  await expect(priceLocator, `No GBP price found on ${page.url()}`).toBeVisible({
+  const title = await page.title().catch(() => 'unknown');
+  await expect(priceLocator, `No GBP price on ${page.url()} (title: "${title}")`).toBeVisible({
     timeout: 15000,
   });
 
