@@ -65,6 +65,9 @@ test('crosses the 40 free-delivery boundary dynamically', async ({ page }) => {
   await page.goto(COLLECTION_URL, { waitUntil: 'domcontentloaded' });
   await dismissOverlays(page);
 
+  const origin = new URL(page.url()).origin;
+  await page.request.post(`${origin}/cart/clear.js`).catch(() => {});
+
   const firstProduct = page.locator('a[href*="/products/"]').first();
   await expect(firstProduct, `No product link on ${page.url()}`).toBeVisible({ timeout: 15000 });
   await firstProduct.click();
@@ -83,7 +86,6 @@ test('crosses the 40 free-delivery boundary dynamically', async ({ page }) => {
 
   await page.getByRole('button', { name: /add to bag|add to basket|add to cart/i }).first().click();
 
-  const origin = new URL(page.url()).origin;
   let cart = null;
   await expect
     .poll(
@@ -102,11 +104,14 @@ test('crosses the 40 free-delivery boundary dynamically', async ({ page }) => {
   const belowQty = Math.max(1, qtyToCross - 1);
 
   const belowCart = await setLineQuantity(page, origin, belowQty);
-  const belowTotal = belowCart.total_price / 100;
-  expect(belowTotal).toBeLessThan(THRESHOLD);
+  const belowTotal = belowCart.items[0].final_line_price / 100;
+  expect(belowTotal).toBeCloseTo(unitPrice * belowQty, 2);
+  if (unitPrice < THRESHOLD) {
+    expect(belowTotal).toBeLessThan(THRESHOLD);
+  }
 
   const crossedCart = await setLineQuantity(page, origin, qtyToCross);
-  const crossedTotal = crossedCart.total_price / 100;
+  const crossedTotal = crossedCart.items[0].final_line_price / 100;
   expect(crossedTotal).toBeGreaterThanOrEqual(THRESHOLD);
 
   const localePrefix = page.url().match(/\/(en-[a-z]{2})\//i)?.[1];
