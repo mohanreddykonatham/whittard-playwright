@@ -10,28 +10,47 @@ function parseGbp(text) {
   return Number(match[1]);
 }
 
+async function dismissPopups(page) {
+  for (const pattern of [/accept all|accept/i, /stay on|united kingdom|continue/i, /close/i]) {
+    const btn = page.getByRole('button', { name: pattern }).first();
+    if (await btn.isVisible({ timeout: 2500 }).catch(() => false)) {
+      await btn.click().catch(() => {});
+    }
+  }
+}
+
 test('crosses the £40 UK free-delivery boundary dynamically', async ({ page }) => {
   fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
 
-  await page.goto('/products/luxury-hot-chocolate', { waitUntil: 'domcontentloaded' });
+  await page.goto('https://whittard.co.uk', {
+    waitUntil: 'domcontentloaded',
+  });
+  await dismissPopups(page);
 
-  const acceptCookies = page.getByRole('button', { name: /accept all|accept/i }).first();
-  if (await acceptCookies.isVisible({ timeout: 4000 }).catch(() => false)) {
-    await acceptCookies.click();
-  }
+  const firstProduct = page.locator('a[href*="/products/"]').first();
+  await expect(firstProduct).toBeVisible({ timeout: 15000 });
+  await firstProduct.click();
+  await page.waitForLoadState('domcontentloaded');
+  await dismissPopups(page);
 
   const oneTimeOption = page.getByText(/one-time|one off/i).first();
   if (await oneTimeOption.isVisible({ timeout: 2000 }).catch(() => false)) {
     await oneTimeOption.click();
   }
 
-  const priceText = await page.locator('main').getByText(/£\d+\.\d{2}/).first().innerText();
-  const unitPrice = parseGbp(priceText);
+  const priceLocator = page.locator(':visible').getByText(/£\s*\d+\.\d{2}/).first();
+  await expect(priceLocator, `No GBP price found on ${page.url()}`).toBeVisible({
+    timeout: 15000,
+  });
+
+  const unitPrice = parseGbp(await priceLocator.innerText());
   const qtyToCross40 = Math.floor(40 / unitPrice) + 1;
 
-  await page.getByRole('button', { name: /add to bag/i }).first().click();
+  await page.getByRole('button', { name: /add to bag|add to basket|add to cart/i }).first().click();
 
-  const qtyInput = page.locator('input[name="updates[]"], input[aria-label*="quantity" i]').first();
+  const qtyInput = page
+    .locator('input[name="updates[]"], input[name*="quantity" i], input[aria-label*="quantity" i]')
+    .first();
   await expect(qtyInput).toBeVisible({ timeout: 15000 });
 
   const belowQty = Math.max(1, qtyToCross40 - 1);
