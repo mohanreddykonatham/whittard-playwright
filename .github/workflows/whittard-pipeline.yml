@@ -1,0 +1,74 @@
+name: Whittard E2E Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      confluence_page_id:
+        description: 'Optional existing Confluence Page ID'
+        required: false
+        default: ''
+
+jobs:
+  whittard-threshold:
+    name: Job 1 - Free Delivery Threshold Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test tests/whittard-threshold.spec.js
+      - name: Upload Threshold Attachments
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: confluence-attachments-${{ github.run_id }}
+          path: confluence-attachments
+          if-no-files-found: ignore
+
+  whittard-filter-sort:
+    name: Job 2 - Collection Filter & Sort Sync
+    needs: [whittard-threshold]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Download Existing Attachments
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: confluence-attachments-${{ github.run_id }}
+          path: confluence-attachments
+      - run: npm install
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test tests/whittard-filter-sort.spec.js
+      - name: Upload Combined Attachments
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: confluence-attachments-${{ github.run_id }}
+          path: confluence-attachments
+          overwrite: true
+          if-no-files-found: ignore
+
+  publish-confluence:
+    name: Job 3 - Publish Report to Confluence
+    needs: [whittard-threshold, whittard-filter-sort]
+    if: always()
+    uses: mohanreddykonatham/confluence-reporter-lib/.github/workflows/reusable-publish-confluence.yml@main
+    with:
+      project-name: 'Whittard of Chelsea E2E Suite'
+      confluence-page-id: ${{ github.event.inputs.confluence_page_id || '' }}
+      force-failure: 'false'
+      artifact-name: 'confluence-attachments-${{ github.run_id }}'
+      jobs-json: '[{"name":"Job 1 - Free Delivery Threshold Check","status":"${{ needs.whittard-threshold.result }}"},{"name":"Job 2 - Collection Filter & Sort Sync","status":"${{ needs.whittard-filter-sort.result }}"}]'
+    secrets:
+      CONFLUENCE_BASE_URL: ${{ secrets.CONFLUENCE_BASE_URL }}
+      CONFLUENCE_EMAIL: ${{ secrets.CONFLUENCE_EMAIL }}
+      CONFLUENCE_API_TOKEN: ${{ secrets.CONFLUENCE_API_TOKEN }}
+      CONFLUENCE_SPACE_ID: ${{ secrets.CONFLUENCE_SPACE_KEY }}
