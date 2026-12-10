@@ -6,30 +6,27 @@ const ATTACHMENTS_DIR = path.join(process.cwd(), 'confluence-attachments');
 const ORIGIN = 'https://whittard.com';
 const COLLECTION_URL = `${ORIGIN}/collections/all-hot-chocolate`;
 
-function extractPrices(texts) {
-  return texts
-    .map((t) => t.replace(/,/g, '').match(/[£$]\s*(\d+(?:\.\d{2})?)/))
-    .filter(Boolean)
-    .map((m) => Number(m[1]));
-}
-
 async function dismissOverlays(page) {
-  const selectors = [
+  const interstitial = page.getByText(/connection needs to be verified|waiting for .* to respond/i);
+  if (await interstitial.isVisible({ timeout: 1500 }).catch(() => false)) {
+    await interstitial.waitFor({ state: 'hidden', timeout: 25000 }).catch(() => {});
+    await page.waitForLoadState('domcontentloaded').catch(() => {});
+  }
+
+  for (const selector of [
     '#onetrust-accept-btn-handler',
     '#onetrust-reject-all-handler',
     '.onetrust-close-btn-handler',
-  ];
-
-  for (const selector of selectors) {
+  ]) {
     const el = page.locator(selector).first();
-    if (await el.isVisible({ timeout: 1500 }).catch(() => false)) {
+    if (await el.isVisible({ timeout: 1200 }).catch(() => false)) {
       await el.click({ force: true }).catch(() => {});
     }
   }
 
   for (const pattern of [/accept all|accept/i, /united kingdom|stay|continue/i, /close/i]) {
     const btn = page.getByRole('button', { name: pattern }).first();
-    if (await btn.isVisible({ timeout: 1000 }).catch(() => false)) {
+    if (await btn.isVisible({ timeout: 800 }).catch(() => false)) {
       await btn.click({ force: true }).catch(() => {});
     }
   }
@@ -62,6 +59,34 @@ async function applyPriceAscendingSort(page) {
   await dismissOverlays(page);
 }
 
+async function extractCardPrices(page) {
+  return page.evaluate(() => {
+    const links = Array.from(document.querySelectorAll('a[href*="/products/"]'));
+    const seen = new Set();
+    const prices = [];
+
+    for (const link of links) {
+      const href = link.getAttribute('href');
+      if (!href || seen.has(href)) continue;
+
+      const card = link.closest('li, article, [data-product], [class*="card" i]') || link.parentElement;
+      if (!card) continue;
+
+      const clone = card.cloneNode(true);
+      clone.querySelectorAll('s, del, [class*="compare" i], [class*="was" i]').forEach((n) => n.remove());
+
+      const matches = (clone.innerText || '').replace(/,/g, '').match(/[£$]\s*\d+(?:\.\d{2})?/g);
+      if (!matches || !matches.length) continue;
+
+      seen.add(href);
+      prices.push(Number(matches[matches.length - 1].replace(/[^0-9.]/g, '')));
+      if (prices.length >= 8) break;
+    }
+
+    return prices;
+  });
+}
+
 test('keeps sort order and rendered prices in sync on hot chocolate collection', async ({ page }) => {
   fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
 
@@ -70,24 +95,14 @@ test('keeps sort order and rendered prices in sync on hot chocolate collection',
 
   await applyPriceAscendingSort(page);
   await expect(page).toHaveURL(/sort=sale_price-asc/);
+  await page.waitForTimeout(1500);
   await page.waitForLoadState('networkidle').catch(() => {});
 
-  const productPrices = page
-    .locator('a[href*="/products/"]')
-    .locator('..')
-    .getByText(/[£$]\s*\d+\.\d{2}/);
-  const priceLocator =
-    (await productPrices.count()) >= 3
-      ? productPrices
-      : page.locator(':visible').getByText(/[£$]\s*\d+\.\d{2}/);
-
-  await expect(priceLocator.first(), `No prices on ${page.url()}`).toBeVisible({ timeout: 15000 });
-
-  const prices = extractPrices(await priceLocator.allInnerTexts()).slice(0, 8);
-  expect(prices.length).toBeGreaterThanOrEqual(3);
+  const prices = await extractCardPrices(page);
+  expect(prices.length, `Too few card prices on ${page.url()}: ${JSON.stringify(prices)}`).toBeGreaterThanOrEqual(3);
 
   for (let i = 1; i < prices.length; i += 1) {
-    expect(prices[i]).toBeGreaterThanOrEqual(prices[i - 1]);
+    expect(prices[i], `Out of order in ${JSON.stringify(prices)}`).toBeGreaterThanOrEqual(prices[i - 1]);
   }
 
   await page.screenshot({
