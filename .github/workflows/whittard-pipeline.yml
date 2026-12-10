@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: '20'
       - run: npm install
-      - run: npx playwright install --with-deps chromium
+      - run: - run: npx playwright install chromium
       - run: npx playwright test tests/whittard-threshold.spec.js
       - name: Upload Threshold Attachments
         if: always()
@@ -45,7 +45,7 @@ jobs:
           name: confluence-attachments-${{ github.run_id }}
           path: confluence-attachments
       - run: npm install
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install chromium
       - run: npx playwright test tests/whittard-filter-sort.spec.js
       - name: Upload Combined Attachments
         if: always()
