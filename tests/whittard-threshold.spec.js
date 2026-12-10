@@ -13,6 +13,13 @@ function parseGbp(text) {
   return Number(match[1]);
 }
 
+async function forceUkContext(context) {
+  await context.addCookies([
+    { name: 'localization', value: 'GB', domain: '.whittard.com', path: '/' },
+    { name: 'cart_currency', value: 'GBP', domain: '.whittard.com', path: '/' },
+  ]);
+}
+
 async function dismissPopups(page) {
   for (const pattern of [/accept all|accept/i, /united kingdom|stay|continue/i, /close/i]) {
     const btn = page.getByRole('button', { name: pattern }).first();
@@ -22,15 +29,25 @@ async function dismissPopups(page) {
   }
 }
 
-test('crosses the £40 UK free-delivery boundary dynamically', async ({ page }) => {
-  fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
-
-  await page.goto(PRODUCT_URL, { waitUntil: 'domcontentloaded' });
+async function gotoUk(page, url) {
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
   await dismissPopups(page);
 
-  if (!page.url().includes('/products/')) {
-    await page.goto(COLLECTION_URL, { waitUntil: 'domcontentloaded' });
+  if (!page.url().includes('/en-gb/')) {
+    const ukUrl = page.url().replace(/\/en-[a-z]{2}\//i, '/en-gb/');
+    await page.goto(ukUrl.includes('/en-gb/') ? ukUrl : url, { waitUntil: 'domcontentloaded' });
     await dismissPopups(page);
+  }
+}
+
+test('crosses the £40 UK free-delivery boundary dynamically', async ({ page, context }) => {
+  fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
+  await forceUkContext(context);
+
+  await gotoUk(page, PRODUCT_URL);
+
+  if (!page.url().includes('/products/')) {
+    await gotoUk(page, COLLECTION_URL);
 
     const firstProduct = page.locator('a[href*="/products/"]').first();
     await expect(firstProduct, `No product link on ${page.url()}`).toBeVisible({ timeout: 15000 });
