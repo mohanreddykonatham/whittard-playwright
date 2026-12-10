@@ -3,6 +3,9 @@ const fs = require('fs');
 const path = require('path');
 
 const ATTACHMENTS_DIR = path.join(process.cwd(), 'confluence-attachments');
+const ORIGIN = 'https://whittard.com';
+const PRODUCT_URL = `${ORIGIN}/en-gb/products/luxury-hot-chocolate`;
+const COLLECTION_URL = `${ORIGIN}/en-gb/collections/all-hot-chocolate`;
 
 function parseGbp(text) {
   const match = text.replace(/,/g, '').match(/£\s*(\d+(?:\.\d{2})?)/);
@@ -22,10 +25,19 @@ async function dismissPopups(page) {
 test('crosses the £40 UK free-delivery boundary dynamically', async ({ page }) => {
   fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
 
-  await page.goto('https://whittard.com', {
-    waitUntil: 'domcontentloaded',
-  });
+  await page.goto(PRODUCT_URL, { waitUntil: 'domcontentloaded' });
   await dismissPopups(page);
+
+  if (!page.url().includes('/products/')) {
+    await page.goto(COLLECTION_URL, { waitUntil: 'domcontentloaded' });
+    await dismissPopups(page);
+
+    const firstProduct = page.locator('a[href*="/products/"]').first();
+    await expect(firstProduct, `No product link on ${page.url()}`).toBeVisible({ timeout: 15000 });
+    await firstProduct.click();
+    await page.waitForLoadState('domcontentloaded');
+    await dismissPopups(page);
+  }
 
   const oneTimeOption = page.getByText(/one-time|one off/i).first();
   if (await oneTimeOption.isVisible({ timeout: 2000 }).catch(() => false)) {
@@ -46,7 +58,7 @@ test('crosses the £40 UK free-delivery boundary dynamically', async ({ page }) 
   const qtyInput = page
     .locator('input[name="updates[]"], input[name*="quantity" i], input[aria-label*="quantity" i]')
     .first();
-  await expect(qtyInput).toBeVisible({ timeout: 15000 });
+  await expect(qtyInput, `No quantity input on ${page.url()}`).toBeVisible({ timeout: 15000 });
 
   const belowQty = Math.max(1, qtyToCross40 - 1);
   await qtyInput.fill(String(belowQty));
