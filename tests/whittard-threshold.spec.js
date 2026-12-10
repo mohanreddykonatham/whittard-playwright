@@ -13,16 +13,12 @@ function parseMoney(text) {
   return { symbol: match[1], amount: Number(match[2]) };
 }
 
-async function waitPastVerification(page) {
+async function dismissOverlays(page) {
   const interstitial = page.getByText(/connection needs to be verified|waiting for .* to respond/i);
   if (await interstitial.isVisible({ timeout: 1500 }).catch(() => false)) {
     await interstitial.waitFor({ state: 'hidden', timeout: 25000 }).catch(() => {});
     await page.waitForLoadState('domcontentloaded').catch(() => {});
   }
-}
-
-async function dismissOverlays(page) {
-  await waitPastVerification(page);
 
   for (const selector of [
     '#onetrust-accept-btn-handler',
@@ -47,6 +43,45 @@ async function dismissOverlays(page) {
       content: '#onetrust-consent-sdk, .onetrust-pc-dark-filter { display: none !important; }',
     })
     .catch(() => {});
+}
+
+async function readCart(page, origin) {
+  const res = await page.request.get(`${origin}/cart.js`);
+  if (!res.ok()) return null;
+  return res.json();
+}
+
+async function ensureOneItemInCart(page, origin) {
+  const addBtn = page.getByRole('button', { name: /add to bag|add to basket|add to cart/i }).first();
+  if (await addBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+    await addBtn.click({ force: true }).catch(() => {});
+  }
+
+  for (let i = 0; i < 6; i += 1) {
+    const cart = await readCart(page, origin);
+    if (cart && cart.item_count > 0) return cart;
+    await page.waitForTimeout(800);
+  }
+
+  const variantId = await page.evaluate(() => {
+    const field = document.querySelector('form[action*="/cart/add"] [name="id"], [name="id"]');
+    if (field && field.value) return Number(field.value);
+    const meta = window.ShopifyAnalytics?.meta?.product?.variants?.[0]?.id;
+    return meta ? Number(meta) : null;
+  });
+
+  if (!variantId) {
+    throw new Error(`Could not add item or find variant ID on ${page.url()}`);
+  }
+
+  const addRes = await page.request.post(`${origin}/cart/add.js`, {
+    data: { items: [{ id: variantId, quantity: 1 }] },
+  });
+  expect(addRes.ok(), `POST /cart/add.js failed with ${addRes.status()}`).toBeTruthy();
+
+  const cart = await readCart(page, origin);
+  expect(cart && cart.item_count, 'Cart still empty after /cart/add.js').toBeGreaterThan(0);
+  return cart;
 }
 
 async function setLineQuantity(page, origin, quantity) {
@@ -74,32 +109,12 @@ test('crosses the 40 free-delivery boundary dynamically', async ({ page }) => {
   await page.waitForLoadState('domcontentloaded');
   await dismissOverlays(page);
 
-  const oneTimeOption = page.getByText(/one-time|one off/i).first();
-  if (await oneTimeOption.isVisible({ timeout: 2000 }).catch(() => false)) {
-    await oneTimeOption.click();
-  }
-
   const priceLocator = page.locator(':visible').getByText(/[£$]\s*\d+\.\d{2}/).first();
   await expect(priceLocator, `No price on ${page.url()}`).toBeVisible({ timeout: 15000 });
-
   const { symbol } = parseMoney(await priceLocator.innerText());
 
-  await page.getByRole('button', { name: /add to bag|add to basket|add to cart/i }).first().click();
-
-  let cart = null;
-  await expect
-    .poll(
-      async () => {
-        const r = await page.request.get(`${origin}/cart.js`);
-        if (!r.ok()) return 0;
-        cart = await r.json();
-        return cart.item_count || 0;
-      },
-      { timeout: 15000 }
-    )
-    .toBeGreaterThan(0);
-
-  const unitPrice = cart.items[0].final_price / 100;
+  const initialCart = await ensureOneItemInCart(page, origin);
+  const unitPrice = initialCart.items[0].final_price / 100;
   const qtyToCross = Math.floor(THRESHOLD / unitPrice) + 1;
   const belowQty = Math.max(1, qtyToCross - 1);
 
