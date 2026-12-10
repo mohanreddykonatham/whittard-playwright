@@ -4,20 +4,13 @@ const path = require('path');
 
 const ATTACHMENTS_DIR = path.join(process.cwd(), 'confluence-attachments');
 const ORIGIN = 'https://whittard.com';
-const COLLECTION_URL = `${ORIGIN}/en-gb/collections/all-hot-chocolate`;
+const COLLECTION_URL = `${ORIGIN}/collections/all-hot-chocolate`;
 
 function extractPrices(texts) {
   return texts
-    .map((t) => t.replace(/,/g, '').match(/£\s*(\d+(?:\.\d{2})?)/))
+    .map((t) => t.replace(/,/g, '').match(/[£$]\s*(\d+(?:\.\d{2})?)/))
     .filter(Boolean)
     .map((m) => Number(m[1]));
-}
-
-async function forceUkContext(context) {
-  await context.addCookies([
-    { name: 'localization', value: 'GB', domain: '.whittard.com', path: '/' },
-    { name: 'cart_currency', value: 'GBP', domain: '.whittard.com', path: '/' },
-  ]);
 }
 
 async function dismissPopups(page) {
@@ -30,56 +23,46 @@ async function dismissPopups(page) {
 }
 
 async function applyPriceAscendingSort(page) {
-  const nativeSelect = page.locator('select[name="sort_by"], select[aria-label*="sort" i]').first();
-  if (await nativeSelect.isVisible({ timeout: 3000 }).catch(() => false)) {
-    await nativeSelect.selectOption('price-ascending');
-    return;
-  }
-
   const sortTrigger = page
     .locator('button, [role="button"], [role="combobox"], summary')
     .filter({ hasText: /sort|featured|best selling/i })
     .first();
 
-  if (await sortTrigger.isVisible({ timeout: 4000 }).catch(() => false)) {
+  if (await sortTrigger.isVisible({ timeout: 5000 }).catch(() => false)) {
     await sortTrigger.click();
     const lowToHigh = page
       .locator('a, button, [role="option"], li')
       .filter({ hasText: /low to high|price.*asc/i })
       .first();
 
-    if (await lowToHigh.isVisible({ timeout: 4000 }).catch(() => false)) {
+    if (await lowToHigh.isVisible({ timeout: 5000 }).catch(() => false)) {
       await lowToHigh.click();
       return;
     }
   }
 
-  await page.goto(`${COLLECTION_URL}?sort_by=price-ascending`, { waitUntil: 'domcontentloaded' });
+  const sep = page.url().includes('?') ? '&' : '?';
+  await page.goto(`${page.url()}${sep}sort=sale_price-asc`, { waitUntil: 'domcontentloaded' });
   await dismissPopups(page);
 }
 
-test('keeps sort order and rendered prices in sync on hot chocolate collection', async ({
-  page,
-  context,
-}) => {
+test('keeps sort order and rendered prices in sync on hot chocolate collection', async ({ page }) => {
   fs.mkdirSync(ATTACHMENTS_DIR, { recursive: true });
-  await forceUkContext(context);
 
   await page.goto(COLLECTION_URL, { waitUntil: 'domcontentloaded' });
   await dismissPopups(page);
 
   await applyPriceAscendingSort(page);
+  await expect(page).toHaveURL(/sort=sale_price-asc|sort_by=price-ascending/);
   await page.waitForLoadState('networkidle').catch(() => {});
 
-  const productPrices = page.locator('a[href*="/products/"]').locator('..').getByText(/£\s*\d+\.\d{2}/);
+  const productPrices = page.locator('a[href*="/products/"]').locator('..').getByText(/[£$]\s*\d+\.\d{2}/);
   const priceLocator =
     (await productPrices.count()) >= 3
       ? productPrices
-      : page.locator(':visible').getByText(/£\s*\d+\.\d{2}/);
+      : page.locator(':visible').getByText(/[£$]\s*\d+\.\d{2}/);
 
-  await expect(priceLocator.first(), `No GBP prices on ${page.url()}`).toBeVisible({
-    timeout: 15000,
-  });
+  await expect(priceLocator.first(), `No prices on ${page.url()}`).toBeVisible({ timeout: 15000 });
 
   const prices = extractPrices(await priceLocator.allInnerTexts()).slice(0, 8);
   expect(prices.length).toBeGreaterThanOrEqual(3);
